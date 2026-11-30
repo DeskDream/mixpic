@@ -51,9 +51,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $errors[] = '缩略图最长边需要 240–2560 像素';
         }
 
+        $threshold = (float) ($_POST['mod_threshold'] ?? 0.6);
+        if ($threshold < 0.1 || $threshold > 1) {
+            $errors[] = '审核阈值需要 0.1–1 之间';
+        }
+        $seUser   = trim((string) ($_POST['se_user'] ?? ''));
+        $seSecret = trim((string) ($_POST['se_secret'] ?? ''));
+        if (!empty($_POST['moderation']) && ($seUser === '' || ($seSecret === '' && (string) cfg('se_secret', '') === ''))) {
+            $errors[] = '开启图片审核需要填写 Sightengine 的 API User 与 Secret';
+        }
+        if (!empty($_POST['moderation']) && !function_exists('curl_init') && !ini_get('allow_url_fopen')) {
+            $errors[] = '服务器未启用 cURL 也未开启 allow_url_fopen，无法调用审核接口';
+        }
+
         if (!$errors) {
             try {
-                settings_save([
+                $patch = [
                     'site_name'    => $name,
                     'site_name_en' => $nameEn !== '' ? $nameEn : 'MIX IMAGE HOST',
                     'base_url'     => rtrim($baseUrl, '/'),
@@ -65,7 +78,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     'clean_urls'   => !empty($_POST['clean_urls']),
                     'webp_copy'    => !empty($_POST['webp_copy']),
                     'thumbnails'   => !empty($_POST['thumbnails']),
-                ]);
+                    'moderation'   => !empty($_POST['moderation']),
+                    'se_user'      => $seUser,
+                    'mod_threshold' => round($threshold, 2),
+                    'mod_mode'     => (string) ($_POST['mod_mode'] ?? 'block') === 'log' ? 'log' : 'block',
+                ];
+                // 密钥留空表示不修改，避免把已有密钥覆盖成空
+                if ($seSecret !== '') {
+                    $patch['se_secret'] = $seSecret;
+                }
+                settings_save($patch);
+
+                $wordFile = data_dir() . '/words.txt';
+                if (@file_put_contents($wordFile, (string) ($_POST['words'] ?? ''), LOCK_EX) === false) {
+                    throw new RuntimeException('敏感词库写入失败，请检查 data 目录权限');
+                }
+
                 header('Location: ' . page_url('settings') . '?saved=1');
                 exit;
             } catch (Throwable $ex) {
@@ -88,7 +116,16 @@ $v   = [
     'clean_urls'   => !empty($cur['clean_urls']),
     'webp_copy'    => !empty($cur['webp_copy']),
     'thumbnails'   => !empty($cur['thumbnails']),
+    'moderation'   => !empty($cur['moderation']),
+    'se_user'      => (string) $cur['se_user'],
+    'mod_threshold' => (string) $cur['mod_threshold'],
+    'mod_mode'     => (string) $cur['mod_mode'],
+    'words'        => is_file(data_dir() . '/words.txt')
+        ? (string) file_get_contents(data_dir() . '/words.txt')
+        : implode("\n", array_map('strval', (array) cfg('bad_words', []))),
 ];
+
+$hasSecret = (string) cfg('se_secret', '') !== '';
 if ($errors && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $v = array_merge($v, array_map(static fn($x) => is_string($x) ? trim($x) : $x, $_POST));
 }
@@ -176,6 +213,47 @@ $gdWebp = function_exists('imagewebp');
     </div>
 
     <div class="phead" style="border-top:1px solid var(--line)">
+      <h2>内容审核</h2>
+      <span class="cnt">上传时自动检查图片与文件名</span>
+    </div>
+    <div class="settings-body">
+      <div class="sf wide">
+        <div class="switch">
+          <input type="checkbox" id="moderation" name="moderation" value="1" <?= $v['moderation'] ? 'checked' : '' ?>>
+          <label for="moderation" style="margin:0">开启图片审核（Sightengine）</label>
+        </div>
+        <span class="hint">免费额度 2000 次/月（每天 500 次）。接口超时或报错时会放行上传，并记录到 <span class="mono">data/moderation.log</span></span>
+      </div>
+      <div class="sf">
+        <label for="se_user">Sightengine API User</label>
+        <input type="text" id="se_user" name="se_user" value="<?= e($v['se_user']) ?>" placeholder="注册后在 dashboard 获取" autocomplete="off">
+      </div>
+      <div class="sf">
+        <label for="se_secret">Sightengine API Secret</label>
+        <input type="password" id="se_secret" name="se_secret" value="" placeholder="<?= $hasSecret ? '已保存，留空则不修改' : '未设置' ?>" autocomplete="new-password">
+        <span class="hint">出于安全，已保存的密钥不会回显</span>
+      </div>
+      <div class="sf">
+        <label for="mod_threshold">命中阈值</label>
+        <input type="number" id="mod_threshold" name="mod_threshold" value="<?= e($v['mod_threshold']) ?>" min="0.1" max="1" step="0.05" required>
+        <span class="hint">0.6 较均衡；调高更宽松，调低更严格</span>
+      </div>
+      <div class="sf">
+        <label for="mod_mode">命中后如何处理</label>
+        <select id="mod_mode" name="mod_mode">
+          <option value="block" <?= $v['mod_mode'] === 'block' ? 'selected' : '' ?>>直接拒绝上传</option>
+          <option value="log" <?= $v['mod_mode'] === 'log' ? 'selected' : '' ?>>仅记录日志，仍然允许上传</option>
+        </select>
+        <span class="hint">建议先选「仅记录」观察一段时间再改成拒绝</span>
+      </div>
+      <div class="sf wide">
+        <label for="words">敏感词库（匹配文件名）</label>
+        <textarea id="words" name="words" rows="6" spellcheck="false"><?= e($v['words']) ?></textarea>
+        <span class="hint">一行一个词，<span class="mono">#</span> 开头为注释；命中时直接拒绝上传</span>
+      </div>
+    </div>
+
+    <div class="phead" style="border-top:1px solid var(--line)">
       <h2>链接与地址</h2>
       <span class="cnt">改动后已有图片链接会随之变化</span>
     </div>
@@ -206,6 +284,7 @@ $gdWebp = function_exists('imagewebp');
       <span>PHP <b><?= e(PHP_VERSION) ?></b></span>
       <span>索引 <b><?= e(store()->driver() === 'sqlite' ? 'SQLite' : 'JSON') ?></b></span>
       <span>GD / WebP <b><?= $gdWebp ? '可用' : '不可用' ?></b></span>
+      <span>审核通道 <b><?= function_exists('curl_init') ? 'cURL' : (ini_get('allow_url_fopen') ? 'Stream' : '不可用') ?></b></span>
       <span>数据目录 <b class="mono">data/</b></span>
       <span>配置文件 <b class="mono"><?= is_file(settings_file()) ? 'data/settings.json' : 'inc/config.php（默认）' ?></b></span>
     </div>

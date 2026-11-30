@@ -101,6 +101,10 @@ data/                  ← 运行时生成，勿放进版本库
 | `thumbnails` | 是否生成缩略图 | 开 |
 | `link_style` | `path`：`/i/abcd1234/图.jpg`；`query`：`/i.php?c=abcd1234` | path |
 | `clean_urls` | 隐藏 `.php`（`/admin`、`/api/upload`） | 开 |
+| `moderation` | 开启图片审核（Sightengine） | 关 |
+| `se_user` / `se_secret` | Sightengine 的 API User / Secret | 空 |
+| `mod_threshold` | 命中阈值，越大越宽松 | 0.6 |
+| `mod_mode` | `block` 拒绝上传 / `log` 只记日志 | block |
 
 ### 只能改文件（`inc/config.php`）
 
@@ -209,6 +213,24 @@ curl -F "files[]=@photo.jpg" https://img.example.com/api/upload
 
 ---
 
+## 内容审核
+
+上传时有两个检查点，都在 `/settings` 里配置：
+
+**1. 敏感词（本地，免费）**
+
+- 词库在 `data/words.txt`，一行一个，`#` 开头为注释；首次保存设置时自动生成
+- 只匹配**文件名**，命中直接拒绝并返回命中的词
+- 不依赖任何外部服务，零延迟；编辑器保存务必选「UTF-8 无 BOM」
+
+**2. 图片审核（Sightengine，可选）**
+
+- 免费额度 2000 次/月（每天上限 500），注册后在 dashboard 拿 `api_user` / `api_secret` 填进设置页
+- 模型：`nsfw,wad`（裸露 / 色情、武器 / 毒品），命中阈值默认 0.6
+- 命中后按 `mod_mode` 处理：`block` 直接拒绝，`log` 只写日志（建议先用 `log` 观察）
+- **接口异常（超时、5xx、密钥错）一律放行**，只记日志，避免第三方抖动导致谁都传不了图；日志在 `data/moderation.log`
+- 服务器需要 cURL 或 `allow_url_fopen`，设置页底部「审核通道」会显示当前可用性
+
 ## 数据与备份
 
 需要备份的全部内容：
@@ -218,6 +240,8 @@ data/mix.db          图片索引（或 data/images.json）
 data/uploads/        原图与衍生文件
 data/settings.json   后台设置
 data/admin.hash      管理员密码
+data/words.txt       敏感词库
+data/moderation.log  审核日志（可选）
 ```
 
 迁移到新服务器：整包上传代码 → 覆盖 `data/` → 若换了域名，改后台「直链域名」。图片文件路径与索引里存的是相对路径，换域名不影响已上传的图。

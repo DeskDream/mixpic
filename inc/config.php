@@ -45,6 +45,21 @@ return [
     // 同一 IP 每小时最多上传张数
     'rate_limit'   => 60,
 
+    // 内容审核：开启后上传时调用 Sightengine 检查图片
+    // 免费额度 2000 次/月（每天 500），在 /settings 里填 api_user / api_secret
+    'moderation'   => false,
+    'se_user'      => '',
+    'se_secret'    => '',
+    // 命中阈值（0–1），越大越宽松
+    'mod_threshold' => 0.6,
+    // 命中后：block = 直接拒绝上传；log = 只写 data/moderation.log，图片照常保存
+    'mod_mode'     => 'block',
+    // 审核接口地址（一般不用改）
+    'mod_endpoint' => 'https://api.sightengine.com/1.0/check.json',
+
+    // 敏感词库（文件名匹配）。后台保存后会写入 data/words.txt 并覆盖这里
+    'bad_words'    => ['博彩', '赌博', '代开发票', '办证', '裸聊', '约炮', '枪支', '毒品', '洗钱', '刷单'],
+
     // 时区
     'timezone'     => 'Asia/Shanghai',
 ];

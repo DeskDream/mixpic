@@ -44,7 +44,10 @@ function settings_overrides(): array
     if ($o === null) {
         $o = [];
         if (is_file(settings_file())) {
-            $j = json_decode((string) @file_get_contents(settings_file()), true);
+            $raw = (string) @file_get_contents(settings_file());
+            // 去掉可能被编辑器写入的 UTF-8 BOM，否则整份配置会被判为无效
+            $raw = preg_replace('/^\xEF\xBB\xBF/', '', $raw) ?? $raw;
+            $j = json_decode($raw, true);
             if (is_array($j)) {
                 $o = $j;
             }
@@ -389,6 +392,161 @@ function make_variant(string $src, string $ext, string $out, int $max, int $qual
  * 处理单张上传并写入索引。
  * @throws RuntimeException
  */
+/* ---------- 内容审核 ---------- */
+
+/** 敏感词库：优先读 data/words.txt（一行一个，# 开头忽略），否则用 config 默认值 */
+function sensitive_words(): array
+{
+    static $words = null;
+    if ($words !== null) {
+        return $words;
+    }
+    $file = data_dir() . '/words.txt';
+    if (is_file($file)) {
+        $words = [];
+        foreach (preg_split('/\R/u', (string) file_get_contents($file)) ?: [] as $line) {
+            $line = trim(preg_replace('/^\xEF\xBB\xBF/', '', $line) ?? $line);
+            if ($line === '' || $line[0] === '#') {
+                continue;
+            }
+            $words[] = function_exists('mb_strtolower') ? mb_strtolower($line, 'UTF-8') : strtolower($line);
+        }
+        return $words;
+    }
+    $words = array_map(static function ($w) {
+        $w = (string) $w;
+        return function_exists('mb_strtolower') ? mb_strtolower($w, 'UTF-8') : strtolower($w);
+    }, (array) cfg('bad_words', []));
+    return $words;
+}
+
+/** 命中返回该词，未命中返回 null */
+function words_hit(string $text): ?string
+{
+    if (!function_exists('mb_strtolower')) {
+        return null;
+    }
+    $text = mb_strtolower($text, 'UTF-8');
+    foreach (sensitive_words() as $w) {
+        if ($w !== '' && mb_strpos($text, $w) !== false) {
+            return $w;
+        }
+    }
+    return null;
+}
+
+function mod_log(string $line): void
+{
+    @file_put_contents(data_dir() . '/moderation.log', '[' . date('Y-m-d H:i:s') . '] ' . $line . "\n", FILE_APPEND | LOCK_EX);
+}
+
+/** 上传图片到审核接口：优先 cURL，没有 cURL 时退回 stream（兼容没装 curl 的主机） */
+function mod_http_post(string $url, array $fields, string $filePath): array
+{
+    if (function_exists('curl_init')) {
+        $post = $fields;
+        $post['media'] = new CURLFile($filePath);
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $post,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_TIMEOUT        => 8,
+        ]);
+        $body = curl_exec($ch);
+        $err  = (string) curl_error($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        return [$code, $body === false ? '' : (string) $body, $body === false ? $err : ''];
+    }
+
+    if (!ini_get('allow_url_fopen')) {
+        return [0, '', '服务器未启用 cURL，也未开启 allow_url_fopen'];
+    }
+
+    $boundary = '----mix' . bin2hex(random_bytes(8));
+    $body = '';
+    foreach ($fields as $k => $v) {
+        $body .= "--{$boundary}\r\nContent-Disposition: form-data; name=\"{$k}\"\r\n\r\n{$v}\r\n";
+    }
+    $body .= "--{$boundary}\r\nContent-Disposition: form-data; name=\"media\"; filename=\"" . basename($filePath) . "\"\r\n"
+        . "Content-Type: application/octet-stream\r\n\r\n" . (string) file_get_contents($filePath) . "\r\n--{$boundary}--\r\n";
+
+    $ctx = stream_context_create(['http' => [
+        'method'        => 'POST',
+        'header'        => "Content-Type: multipart/form-data; boundary={$boundary}\r\n",
+        'content'       => $body,
+        'timeout'       => 8,
+        'ignore_errors' => true,
+    ]]);
+    $resp = @file_get_contents($url, false, $ctx);
+    $code = 0;
+    foreach ($http_response_header ?? [] as $h) {
+        if (preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $m)) {
+            $code = (int) $m[1];
+        }
+    }
+    return [$code, $resp === false ? '' : $resp, $resp === false ? '请求失败' : ''];
+}
+
+/**
+ * 调用 Sightengine 审核一张图片
+ * 返回 ['state' => ok|flag|skip|error, 'score' => float, 'label' => string, 'reason' => string]
+ */
+function moderate_image(string $path, string $name = ''): array
+{
+    if (!cfg('moderation', false)) {
+        return ['state' => 'skip'];
+    }
+    $user   = (string) cfg('se_user', '');
+    $secret = (string) cfg('se_secret', '');
+    if ($user === '' || $secret === '') {
+        return ['state' => 'skip', 'reason' => '未配置密钥'];
+    }
+
+    [$code, $raw, $err] = mod_http_post(
+        (string) cfg('mod_endpoint', 'https://api.sightengine.com/1.0/check.json'),
+        [
+            'models'     => (string) cfg('mod_models', 'nsfw,wad'),
+            'api_user'   => $user,
+            'api_secret' => $secret,
+        ],
+        $path
+    );
+
+    if ($err !== '' || $code !== 200) {
+        $reason = $err !== '' ? $err : 'HTTP ' . $code;
+        mod_log('审核接口异常（' . $reason . '），已放行：' . $name);
+        return ['state' => 'error', 'reason' => $reason];
+    }
+
+    $json = json_decode((string) $raw, true);
+    if (!is_array($json) || ($json['status'] ?? '') !== 'success') {
+        $reason = is_array($json) ? (string) ($json['error']['message'] ?? '返回异常') : '返回异常';
+        mod_log('审核失败（' . $reason . '），已放行：' . $name);
+        return ['state' => 'error', 'reason' => $reason];
+    }
+
+    $nudity = is_array($json['nudity'] ?? null) ? $json['nudity'] : [];
+    $scores = [
+        'sexual_activity' => (float) ($nudity['sexual_activity'] ?? 0),
+        'sexual_display'  => (float) ($nudity['sexual_display'] ?? 0),
+        'erotica'         => (float) ($nudity['erotica'] ?? 0),
+        'gore'            => (float) ($json['gore']['prob'] ?? 0),
+        'weapon'          => (float) ($json['weapon']['prob'] ?? 0),
+    ];
+    $max   = max($scores);
+    $label = (string) array_search($max, $scores, true);
+    $limit = (float) cfg('mod_threshold', 0.6);
+    $flag  = $max >= $limit;
+
+    if ($flag) {
+        mod_log(sprintf('命中 %s=%.3f（阈值 %.2f）：%s', $label, $max, $limit, $name));
+    }
+    return ['state' => $flag ? 'flag' : 'ok', 'score' => $max, 'label' => $label];
+}
+
 function save_upload(array $file, string $ip): array
 {
     if (!isset($file['error']) || is_array($file['error'])) {
@@ -434,6 +592,20 @@ function save_upload(array $file, string $ip): array
     }
 
     $origName = sanitize_name((string) ($file['name'] ?? 'image.' . $ext), $ext);
+
+    // 敏感词：只检查文件名，命中直接拒绝
+    $hit = words_hit($origName);
+    if ($hit !== null) {
+        mod_log('文件名命中敏感词「' . $hit . '」：' . $origName);
+        throw new RuntimeException('文件名包含违禁词「' . $hit . '」，请改名后再传');
+    }
+
+    // 图片内容审核：接口异常时放行，避免第三方故障导致无法上传
+    $mod = moderate_image($file['tmp_name'], $origName);
+    if ($mod['state'] === 'flag' && (string) cfg('mod_mode', 'block') === 'block') {
+        throw new RuntimeException('图片未通过内容审核，已拒绝');
+    }
+
     $code     = new_code();
 
     $sub  = date('Y/m');
