@@ -1,0 +1,6 @@
+# 数据目录禁止外部访问
+Require all denied
+<IfModule !mod_authz_core.c>
+  Order allow,deny
+  Deny from all
+</IfModule>
