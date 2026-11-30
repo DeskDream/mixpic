@@ -528,23 +528,35 @@ function moderate_image(string $path, string $name = ''): array
         return ['state' => 'error', 'reason' => $reason];
     }
 
+    $result = mod_evaluate($json, (float) cfg('mod_threshold', 0.6));
+    if ($result['state'] === 'flag') {
+        mod_log(sprintf('命中 %s=%.3f（阈值 %.2f）：%s', $result['label'], $result['score'], (float) cfg('mod_threshold', 0.6), $name));
+    }
+    return $result;
+}
+
+/** 从 Sightengine 响应里取各项分数并对比阈值（纯函数，方便单独测试） */
+function mod_evaluate(array $json, float $limit): array
+{
     $nudity = is_array($json['nudity'] ?? null) ? $json['nudity'] : [];
+    // wad 模型返回扁平分数（weapon / drugs / alcohol），gore 返回 {prob}，两种形态都兼容
+    $flat = static function ($v): float {
+        if (is_array($v)) {
+            return (float) ($v['prob'] ?? 0);
+        }
+        return is_numeric($v) ? (float) $v : 0.0;
+    };
     $scores = [
         'sexual_activity' => (float) ($nudity['sexual_activity'] ?? 0),
         'sexual_display'  => (float) ($nudity['sexual_display'] ?? 0),
         'erotica'         => (float) ($nudity['erotica'] ?? 0),
-        'gore'            => (float) ($json['gore']['prob'] ?? 0),
-        'weapon'          => (float) ($json['weapon']['prob'] ?? 0),
+        'gore'            => $flat($json['gore'] ?? 0),
+        'weapon'          => $flat($json['weapon'] ?? 0),
+        'drugs'           => $flat($json['drugs'] ?? 0),
     ];
     $max   = max($scores);
     $label = (string) array_search($max, $scores, true);
-    $limit = (float) cfg('mod_threshold', 0.6);
-    $flag  = $max >= $limit;
-
-    if ($flag) {
-        mod_log(sprintf('命中 %s=%.3f（阈值 %.2f）：%s', $label, $max, $limit, $name));
-    }
-    return ['state' => $flag ? 'flag' : 'ok', 'score' => $max, 'label' => $label];
+    return ['state' => $max >= $limit ? 'flag' : 'ok', 'score' => $max, 'label' => $label];
 }
 
 function save_upload(array $file, string $ip): array

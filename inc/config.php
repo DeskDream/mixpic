@@ -56,6 +56,8 @@ return [
     'mod_mode'     => 'block',
     // 审核接口地址（一般不用改）
     'mod_endpoint' => 'https://api.sightengine.com/1.0/check.json',
+    // 使用的模型：裸露 / 武器·毒品·酒精 / 血腥，逗号分隔
+    'mod_models'   => 'nudity-2.1,wad,gore-2.0',
 
     // 敏感词库（文件名匹配）。后台保存后会写入 data/words.txt 并覆盖这里
     'bad_words'    => ['博彩', '赌博', '代开发票', '办证', '裸聊', '约炮', '枪支', '毒品', '洗钱', '刷单'],
