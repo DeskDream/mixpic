@@ -16,6 +16,9 @@ $rows  = store()->listing($q, $sort, $per, 0);
 $total = store()->count($q);
 $stats = format_stats(store()->stats());
 
+// 首屏结果卡：有图时直接展示最近一张，避免刷新后又回到“等待上传”
+$latest = $rows ? image_payload($rows[0]) : null;
+
 $qBase = static function (array $override) use ($q, $sort): string {
     $params = array_merge(['q' => $q, 'sort' => $sort], $override);
     $params = array_filter($params, static fn($v) => $v !== '' && $v !== null);
@@ -70,7 +73,7 @@ $deltaText = $stats['delta'] === null
       </div>
 
       <div class="stage r4">
-        <div class="result empty" id="resultEmpty">
+        <div class="result empty" id="resultEmpty"<?= $latest ? ' hidden' : '' ?>>
           <div class="shot">
             <span class="eic">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
@@ -102,29 +105,30 @@ $deltaText = $stats['delta'] === null
           </div>
         </div>
 
-        <div class="result" id="resultCard" hidden>
+        <div class="result" id="resultCard"<?= $latest ? '' : ' hidden' ?>>
           <div class="shot">
-            <img id="rImg" alt="">
-            <span class="tag" id="rTag">已保存</span>
+            <img id="rImg" alt="<?= $latest ? e($latest['name']) : '' ?>"<?= $latest ? ' src="' . e($latest['thumb']) . '"' : '' ?>>
+            <span class="tag" id="rTag"><?= $latest ? ($latest['has_webp'] ? 'WebP 副本已生成' : '原图已保存') : '已保存' ?></span>
           </div>
           <div class="head">
             <span class="ok">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M4 12.5 9 17.5 20 6.5"/></svg>
             </span>
             <div style="min-width:0">
-              <div class="nm" id="rName"></div>
-              <div class="meta" id="rMeta"></div>
+              <div class="nm" id="rName"><?= $latest ? e($latest['name']) : '' ?></div>
+              <div class="meta" id="rMeta"><?= $latest ? e($latest['width'] . ' × ' . $latest['height'] . ' · ' . $latest['size_h']) : '' ?></div>
             </div>
-            <span class="r">上传成功</span>
+            <span class="r" id="rState"><?= $latest ? '最近上传' : '上传成功' ?></span>
           </div>
           <div class="tabs" id="rTabs">
             <button class="on" type="button" data-k="url">直链</button>
             <button type="button" data-k="md">Markdown</button>
             <button type="button" data-k="html">HTML</button>
             <button type="button" data-k="bb">BBCode</button>
+            <button type="button" data-k="webp"<?= ($latest && $latest['has_webp']) ? '' : ' hidden' ?>>WebP</button>
           </div>
           <div class="urlrow">
-            <code id="rUrl"></code>
+            <code id="rUrl"><?= $latest ? e($latest['url']) : '' ?></code>
             <button class="copy" id="rCopy" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="9" y="9" width="11" height="11" rx="2.6"/><path d="M15 5.6A2.6 2.6 0 0 0 12.4 3H5.6A2.6 2.6 0 0 0 3 5.6v6.8A2.6 2.6 0 0 0 5.6 15"/></svg>
               复制
@@ -152,13 +156,14 @@ $deltaText = $stats['delta'] === null
     </div>
 
     <?php if ($rows): ?>
-      <div class="gal" id="gal" data-count="<?= count($rows) ?>" data-total="<?= $total ?>" data-offset="<?= count($rows) ?>" data-q="<?= e($q) ?>" data-sort="<?= e($sort) ?>">
+      <div class="gal<?= count($rows) >= 5 ? ' big1' : '' ?><?= count($rows) >= 10 ? ' big2' : '' ?>" id="gal" data-count="<?= count($rows) ?>" data-total="<?= $total ?>" data-offset="<?= count($rows) ?>" data-q="<?= e($q) ?>" data-sort="<?= e($sort) ?>">
         <?php foreach ($rows as $row): $p = image_payload($row); ?>
           <figure class="g"
             data-code="<?= e($p['code']) ?>"
             data-name="<?= e($p['name']) ?>"
             data-url="<?= e($p['url']) ?>"
             data-md="<?= e($p['md']) ?>"
+            data-webp="<?= $p['has_webp'] ? e($p['webp']) : '' ?>"
             data-orig="<?= e($p['url']) ?>?dl=1"
             data-meta="<?= e($p['width'] . ' × ' . $p['height'] . ' · ' . $p['ext'] . ' · ' . $p['size_h']) ?>"
             data-info="<?= e($p['width'] . ' × ' . $p['height'] . ' · ' . $p['ext'] . ' · ' . $p['size_h'] . ' · ' . number_format($p['views']) . ' 次访问') ?>">
@@ -257,6 +262,7 @@ $deltaText = $stats['delta'] === null
       <div class="sm" id="lbMeta"></div>
       <div class="lbf"><label>直链</label><div class="v"><input readonly id="lbUrl"><button type="button" id="lbCopy1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="9" y="9" width="11" height="11" rx="2.6"/><path d="M15 5.6A2.6 2.6 0 0 0 12.4 3H5.6A2.6 2.6 0 0 0 3 5.6v6.8A2.6 2.6 0 0 0 5.6 15"/></svg></button></div></div>
       <div class="lbf"><label>Markdown</label><div class="v"><input readonly id="lbMd"><button type="button" id="lbCopy2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="9" y="9" width="11" height="11" rx="2.6"/><path d="M15 5.6A2.6 2.6 0 0 0 12.4 3H5.6A2.6 2.6 0 0 0 3 5.6v6.8A2.6 2.6 0 0 0 5.6 15"/></svg></button></div></div>
+      <div class="lbf" id="lbWebpRow" hidden><label>WebP</label><div class="v"><input readonly id="lbWebp"><button type="button" id="lbCopy3"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="9" y="9" width="11" height="11" rx="2.6"/><path d="M15 5.6A2.6 2.6 0 0 0 12.4 3H5.6A2.6 2.6 0 0 0 3 5.6v6.8A2.6 2.6 0 0 0 5.6 15"/></svg></button></div></div>
       <div class="acts">
         <a class="btn solid" id="lbDl" href="#" download>下载原图</a>
         <button class="btn danger del" id="lbDel" type="button" hidden title="删除这张图片">
@@ -268,7 +274,7 @@ $deltaText = $stats['delta'] === null
 </div>
 
 <div class="toast" id="toast">已复制到剪贴板</div>
-<script>window.MIX = { admin: <?= admin_logged() ? 'true' : 'false' ?>, api: {
+<script>window.MIX = { admin: <?= admin_logged() ? 'true' : 'false' ?>, latest: <?= json_encode($latest, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>, api: {
   upload: <?= json_encode(page_url('api/upload')) ?>,
   list:   <?= json_encode(page_url('api/list')) ?>,
   del:    <?= json_encode(page_url('api/delete')) ?>,

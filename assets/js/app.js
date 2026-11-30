@@ -196,7 +196,7 @@
   var lastFormats = {};
   var activeKey = 'url';
 
-  function showResult(item) {
+  function showResult(item, label) {
     lastItem = item;
     var empty = $('#resultEmpty');
     var card = $('#resultCard');
@@ -206,19 +206,27 @@
     $('#rImg').src = item.thumb || item.url;
     $('#rImg').alt = item.name;
     $('#rName').textContent = item.name;
-    $('#rMeta').textContent = item.width + ' × ' + item.height + ' · ' + item.size_h + ' · 刚刚';
-    $('#rTag').textContent = item.has_webp ? 'WebP 副本已生成' : '原图已保存';
+    $('#rMeta').textContent = item.width + ' × ' + item.height + ' · ' + item.size_h + (label ? '' : ' · 刚刚');
+    $('#rTag').textContent = item.has_webp ? 'WebP 副本已生成' : '原图已保存 · 未生成 WebP';
+    var state = $('#rState');
+    if (state) state.textContent = label || '上传成功';
+    var webpTab = $('#rTabs button[data-k="webp"]');
+    if (webpTab) webpTab.hidden = !item.has_webp;
 
     var alt = item.name.replace(/\.[^.]+$/, '');
     lastFormats = {
       url: item.url,
       md: '![' + alt + '](' + item.url + ')',
       html: '<img src="' + item.url + '" alt="' + alt + '">',
-      bb: '[img]' + item.url + '[/img]'
+      bb: '[img]' + item.url + '[/img]',
+      webp: item.has_webp ? item.webp : ''
     };
     activeKey = 'url';
     $$('#rTabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.k === activeKey); });
     $('#rUrl').textContent = lastFormats[activeKey];
+  }
+  if (window.MIX && MIX.latest) {
+    showResult(MIX.latest, '最近上传');
   }
 
   var rTabs = $('#rTabs');
@@ -249,6 +257,7 @@
         name: lastItem.name,
         url: lastItem.url,
         md: lastItem.md,
+        webp: lastItem.has_webp ? lastItem.webp : '',
         orig: lastItem.url + '?dl=1',
         info: lastItem.width + ' × ' + lastItem.height + ' · ' + lastItem.ext + ' · ' + lastItem.size_h,
         thumb: lastItem.thumb || lastItem.url
@@ -289,6 +298,7 @@
     el.dataset.name = item.name;
     el.dataset.url = item.url;
     el.dataset.md = item.md;
+    el.dataset.webp = item.has_webp ? item.webp : '';
     el.dataset.orig = item.url + '?dl=1';
     el.dataset.meta = item.width + ' × ' + item.height + ' · ' + item.ext + ' · ' + item.size_h;
     el.dataset.info = info;
@@ -309,6 +319,8 @@
       gal.appendChild(el);
     }
     gal.dataset.count = gal.children.length;
+    gal.classList.toggle('big1', gal.children.length >= 5);
+    gal.classList.toggle('big2', gal.children.length >= 10);
     gal.dataset.offset = String((parseInt(gal.dataset.offset, 10) || 0) + 1);
   }
 
@@ -323,6 +335,7 @@
           name: g.dataset.name,
           url: g.dataset.url,
           md: g.dataset.md,
+          webp: g.dataset.webp || '',
           orig: g.dataset.orig,
           info: g.dataset.info,
           thumb: $('img', g).currentSrc || $('img', g).src,
@@ -375,6 +388,12 @@
     $('#lbMeta').textContent = data.info || '';
     $('#lbUrl').value = data.url;
     $('#lbMd').value = data.md || '';
+    var wpRow = $('#lbWebpRow');
+    var wpInput = $('#lbWebp');
+    if (wpRow && wpInput) {
+      wpRow.hidden = !data.webp;
+      wpInput.value = data.webp || '';
+    }
     var dl = $('#lbDl');
     if (dl) dl.href = data.orig || data.url;
     var del = $('#lbDel');
@@ -391,6 +410,8 @@
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeLb(); });
     $('#lbCopy1').addEventListener('click', function () { copy($('#lbUrl').value); });
     $('#lbCopy2').addEventListener('click', function () { copy($('#lbMd').value); });
+    var lbCopy3 = $('#lbCopy3');
+    if (lbCopy3) lbCopy3.addEventListener('click', function () { copy($('#lbWebp').value); });
     var lbDel = $('#lbDel');
     if (lbDel) {
       lbDel.addEventListener('click', function () {
