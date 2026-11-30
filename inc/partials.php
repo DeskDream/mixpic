@@ -70,7 +70,7 @@ function mix_header(string $mode = 'home'): void
       <span class="sp"></span>
       <?= $theme ?>
       <a class="btn ghost" href="<?= e(page_url('settings')) ?>">设置</a>
-      <a class="btn ghost" href="<?= e(page_url()) ?>">返回首页</a>
+      <a class="btn ghost nav-back" href="<?= e(page_url()) ?>">返回首页</a>
       <a class="btn ghost" href="<?= e(page_url('logout')) ?>">退出登录</a>
     <?php else: ?>
       <span class="sp"></span>

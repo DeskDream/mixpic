@@ -47,8 +47,8 @@ $deltaText = $stats['delta'] === null
                 <path d="M12 16V4M12 4 7.5 8.5M12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
               </svg>
             </div>
-            <h3>拖拽图片到这里</h3>
-            <p>或点击选择文件，也可以按 <span class="kbd">Ctrl</span> + <span class="kbd">V</span> 粘贴截图</p>
+            <h3><span class="only-desktop">拖拽图片到这里</span><span class="only-mobile">选择图片上传</span></h3>
+            <p>或点击选择文件<span class="kbd-tip">，也可以按 <span class="kbd">Ctrl</span> + <span class="kbd">V</span> 粘贴截图</span></p>
             <span class="btn solid" id="pickBtn">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
               选择图片
